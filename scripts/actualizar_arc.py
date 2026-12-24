@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pone en sitio/datos.js los entrenos nuevos y los publica.
+"""Pone en sitio/datos.js los entrenos nuevos, ajusta los pesos de sitio/dias.json y los publica.
 
   python3 scripts/actualizar_arc.py EXPORTADOR            publica en main si hay cambios
   python3 scripts/actualizar_arc.py EXPORTADOR --local    solo escribe sitio/datos.js aquí
@@ -7,7 +7,7 @@
 EXPORTADOR comprueba los datos y escribe la copia limpia en la carpeta que recibe.
 Solo salen los campos de CAMPOS. Si algo no cuadra, no publica nada.
 """
-import json, pathlib, subprocess, sys, tempfile
+import datetime, json, pathlib, subprocess, sys, tempfile
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 INICIO = "Object.assign(globalThis.ARC_DATA, "
@@ -31,6 +31,36 @@ def leer(archivo):
     return json.loads(texto[len(INICIO):-2])
 
 
+def ultimo(sesiones, nombre, fecha):
+    """La serie de trabajo más alta de la última vez, en los 60 días anteriores. Igual que en build.cjs."""
+    desde = (datetime.date.fromisoformat(fecha) - datetime.timedelta(days=60)).isoformat()
+    for s in reversed(sesiones):
+        if not desde <= s["fecha"] < fecha:
+            continue
+        ex = next((e for e in s["ejercicios"] if e["nombre"] == nombre), None)
+        lbs = [x["lb"] for x in ex["series"] if not x.get("calentamiento") and isinstance(x.get("lb"), (int, float))] if ex else []
+        if lbs:
+            return max(lbs)
+    return None
+
+
+def ajustar_dias(archivo, sesiones):
+    """Pone al día los pesos que el plan deja sin fijar (auto). Los fijados no se tocan."""
+    if not archivo.exists():
+        return False
+    antes = archivo.read_text(encoding="utf-8")
+    dias = json.loads(antes)
+    for d in dias["dias"]:
+        for e in d.get("ejercicios", []):
+            if e.get("auto"):
+                e["lb"] = ultimo(sesiones, e["nombre"], d["fecha"])
+    ahora = json.dumps(dias, ensure_ascii=False, separators=(",", ":")) + "\n"
+    if ahora == antes:
+        return False
+    archivo.write_text(ahora, encoding="utf-8")
+    return True
+
+
 def escribir(exportador, raiz):
     with tempfile.TemporaryDirectory() as t:
         copia = pathlib.Path(t, "copia")
@@ -41,10 +71,11 @@ def escribir(exportador, raiz):
             filas = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
             datos[k] = [{c: v for c, v in fila.items() if c in campos} for fila in filas]
     destino = raiz / "sitio" / "datos.js"
+    cambia = ajustar_dias(raiz / "sitio" / "dias.json", datos["sesiones"])
     if destino.exists():
         antes = leer(destino)
         if antes == datos:
-            return False
+            return cambia
         for k in CAMPOS:
             if len(datos[k]) < len(antes[k]):
                 sys.exit(f"NO SE PUBLICA: {k} tendría menos entradas que antes. Que lo revise Juan.")
@@ -65,7 +96,7 @@ def main():
             if not escribir(exportador, arbol):
                 print("Arc pública ya está al día."); return
             en = ("git", "-C", str(arbol))
-            orden(*en, "add", "sitio/datos.js")
+            orden(*en, "add", "sitio/datos.js", "sitio/dias.json")
             orden(*en, "commit", "-q", "-m", "Actualiza los entrenos de Arc\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
             orden(*en, "push", "-q", "origin", "HEAD:refs/heads/main")
             print("Entrenos publicados en Arc.")

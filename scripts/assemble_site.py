@@ -37,7 +37,7 @@ def arc_files(root):
 
 
 DIA = {"fecha", "titulo", "descanso", "ejercicios", "carrera", "minutos"}
-EJERCICIO = {"nombre", "series", "reps", "lb"}
+EJERCICIO = {"nombre", "series", "reps", "lb", "auto"}
 
 
 def widget_files(root):

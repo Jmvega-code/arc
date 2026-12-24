@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from actualizar_arc import ajustar_dias
 from assemble_site import ARC, assemble
 
 HTML = '<script src="./datos.js"></script>\n'
@@ -59,6 +60,22 @@ class SiteTest(unittest.TestCase):
             with self.subTest(dia=dia), self.assertRaises(ValueError):
                 self.dia(**dia)
                 assemble(self.root)
+
+    def test_ajusta_solo_los_pesos_sin_fijar(self):
+        def serie(lb, **extra):
+            return {"series": 3, "reps": 5, "lb": lb, **extra}
+        def sesion(fecha, *series):
+            return {"fecha": fecha, "ejercicios": [{"nombre": "Press banca", "series": list(series)}]}
+        sesiones = [sesion("2026-09-01", serie(300)), sesion("2026-12-10", serie(165)),
+                    sesion("2026-12-15", serie(200, calentamiento=True), serie(155), serie(None)), sesion("2026-12-20", serie(175))]
+        self.dia(titulo="Torso", ejercicios=[{"nombre": "Press banca", "lb": None, "auto": True},
+                                             {"nombre": "Press banca", "lb": 135}, {"nombre": "Remo", "lb": 45, "auto": True}])
+        archivo = self.root / "sitio/dias.json"
+        self.assertTrue(ajustar_dias(archivo, sesiones))
+        lbs = [e["lb"] for e in json.loads(archivo.read_text(encoding="utf-8"))["dias"][0]["ejercicios"]]
+        self.assertEqual(lbs, [155, 135, None])
+        self.assertFalse(ajustar_dias(archivo, sesiones))
+        assemble(self.root)
 
     def test_fotos_de_lastre_y_recortes_registrados(self):
         self.write("index.html", HTML + "const beltPhotoWeights = new Set([5]);\nsrc='./recorte-'")
