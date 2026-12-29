@@ -33,7 +33,40 @@ def arc_files(root):
     # La ficha Peso usa la misma foto recortada.
     kinds = ["lastre"] + (["recorte"] if "./recorte-" in html else [])
     free = {"free.webp"} if "./free.webp" in html else set()
-    return ARC | free | widget_files(root) | {f"{kind}-{lb:03d}.webp" for lb in weights for kind in kinds}
+    return ARC | free | widget_files(root) | tiro_files(root) | {f"{kind}-{lb:03d}.webp" for lb in weights for kind in kinds}
+
+
+TIRO = {"updated_at", "latest_date", "days", "stages", "stage_maps", "stage_tips", "stage_types_loaded", "photos"}
+TIRO_NO = {"status", "status_days", "session", "rpe", "pain", "weekly", "sources", "source_url", "image_ref", "image_url", "local_file", "scored_at", "recorded_by"}
+
+
+def check_public(value):
+    """Rechaza campos privados o de origen en cualquier nivel."""
+    if isinstance(value, dict):
+        if TIRO_NO.intersection(k.lower() for k in value):
+            raise ValueError("sitio/tiro.json lleva campos privados o de origen.")
+        for child in value.values():
+            check_public(child)
+    elif isinstance(value, list):
+        for child in value:
+            check_public(child)
+    elif isinstance(value, str) and re.search(r"(?:file://|\b[A-Za-z]:[\\/]|^/|^\\\\|/workspace/)", value):
+        raise ValueError("sitio/tiro.json lleva una ruta interna.")
+
+
+def tiro_files(root):
+    """Lo que lee la pestaña Tiro: los resultados y la foto de cada stage."""
+    datos = json.loads((root / "sitio/tiro.json").read_text(encoding="utf-8"))
+    if set(datos) != TIRO:
+        raise ValueError("sitio/tiro.json no tiene los apartados previstos.")
+    check_public(datos)
+    # Los nombres respetan mayúsculas incluso al validar en un Mac.
+    folder = root / "sitio/tiro"
+    fotos = {f.name for f in folder.iterdir()} if folder.is_dir() else set()
+    for name in datos["photos"].values():
+        if not isinstance(name, str) or not re.fullmatch(r"[\w-][\w. -]*\.(?:jpe?g|png|webp)", name, re.I) or name not in fotos:
+            raise ValueError(f"No se encuentra la foto de tiro {name!r}.")
+    return {"tiro.json"} | {"tiro/" + name for name in datos["photos"].values()}
 
 
 DIA = {"fecha", "titulo", "descanso", "ejercicios", "carrera", "minutos"}
@@ -69,18 +102,19 @@ def versioned_arc(root):
 
 def assemble(root=ROOT):
     source, target = root / "sitio", root / "_site"
-    if source.is_symlink() or target.is_symlink():
+    if source.is_symlink() or target.is_symlink() or (source / "tiro").is_symlink():
         raise ValueError("No se publican enlaces simbólicos.")
     files = arc_files(root)
     # Una ejecución local previa nunca debe añadir ficheros extra al artefacto.
     for path in target.rglob("*"):
-        if path.is_symlink() or path.is_dir() or path.relative_to(target).as_posix() not in files:
+        rel = path.relative_to(target).as_posix()
+        if path.is_symlink() or rel not in ({"tiro"} if path.is_dir() else files):
             raise ValueError("Hay archivos ajenos al sitio. Utiliza un directorio _site limpio.")
     for name in sorted(files):
         src = source / name
         if src.is_symlink() or not src.is_file() or not src.stat().st_size:
             raise ValueError(f"Recurso inválido o vacío: {name}")
-    target.mkdir(exist_ok=True)
+    (target / "tiro").mkdir(parents=True, exist_ok=True)
     for name in sorted(files):
         if name == "index.html":
             (target / name).write_bytes(versioned_arc(root))
