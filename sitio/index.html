@@ -4342,7 +4342,7 @@ function howBox(at, name) {
   return h ? `<div class="howBox"><p>${h.why}</p><ol>${h.how.map((x) => `<li>${x}</li>`).join("")}</ol><p>${h.tip}</p></div>` : "";
 }
 function exRows(a) {
-  // Deslizar a la izquierda enseña «Eliminar». No se borra el último ejercicio de un día sin carrera.
+  // Deslizar a la izquierda enseña «Eliminar»; hasta el final, elimina. Con series hechas pregunta antes. No se borra el último ejercicio de un día sin carrera.
   const drop = !a.imported && !a.finished && (a.exercises.length > 1 || !!a.runLabel);
   return a.exercises
     .map((e, i) => {
@@ -4354,7 +4354,7 @@ function exRows(a) {
         `<span class="avatar">${titanMini(e.name)}</span><span class="desc">${howOf(e.name) ? `<strong class="howName" data-how="${e.name}">${e.name}${icon("info", 16)}</strong>` : `<strong>${e.name}</strong>`}<span>${same ? work.length + " × " + (next.reps ?? "?") : repsText(next)} · ${e.unset === "none" ? "peso por decidir" : loadText(e.kind, next)}</span>${warm ? `<span>${warm} de calentamiento</span>` : ""}</span><span class="rowstats">${complete === e.sets.length ? icon("check", 19) : complete + "/" + e.sets.length}${seriesProgress(e.sets, true)}</span>`,
         "exercise " + (complete === e.sets.length ? "complete" : ""), "", 'aria-pressed="'+(picked(a)===i)+'"',
       );
-      return (drop && !complete ? `<div class="swipe">${btn("exDrop:" + i, icon("trash", 24), "swipeDel", "Eliminar " + e.name, 'tabindex="-1"')}${row}</div>` : row) + howBox("list", e.name);
+      return (drop ? `<div class="swipe">${btn("exDrop:" + i, icon("trash", 24), "swipeDel", "Eliminar " + e.name, 'tabindex="-1"')}${row}</div>` : row) + howBox("list", e.name);
     })
     .join("");
 }
@@ -5548,13 +5548,27 @@ function freeExercise(name) {
   if (e.unset === "none" && e.kind !== "bar") for (const x of e.sets) x.lb = null;
   return e;
 }
-// No se puede quitar lo hecho, ni la última serie pendiente de un entreno con series hechas.
+// Las series pendientes no se pueden bajar de una en una hasta dejar sin nada un entreno con series hechas.
 const freeLeft = () => draftFree.exercises.flatMap((e) => e.sets).filter(open).length;
 const freeLocked = (count) => draftFree.exercises.some((e) => e.sets.some((x) => x.done)) && freeLeft() <= count;
+// Quitar un ejercicio con series de trabajo hechas: se elige si esas series se conservan.
+const doneWork = (e) => work1(e).filter((x) => x.done).length;
+function dropSheet(from, k, e) {
+  const n = doneWork(e), left = work1(e).some(open);
+  showSheet("¿Quitar " + e.name + "?", `<p>${n === 1 ? "Tienes 1 serie hecha" : `Tienes ${n} series hechas`}.</p>${left ? btn(from + "Rest:" + k, n === 1 ? "Conservar la hecha y quitar el resto" : "Conservar las hechas y quitar el resto", "primary") : ""}${btn(from + "All:" + k, "Quitar todo, también lo hecho", left ? "text wide" : "primary")}${btn(from === "free" ? "freeBack" : "close", "Cancelar", "text wide")}`);
+}
+function dropFrom(list, k, keep) {
+  rewarm(list, () => { if (keep) list[k].sets = list[k].sets.filter((x) => x.done); else list.splice(k, 1); });
+}
+// Si al quitar ya no queda nada pendiente, el entreno empezado se da por terminado.
+function closeIfDone() {
+  const a = session();
+  if (a.started && !a.finished && done(a) && !sets(a).some(open)) finish(Date.now(), true);
+}
 function freeSheet() {
   const d = draftFree, used = d.exercises.map((e) => e.name), saved = db.sessions[sc.day]?.free;
   const rows = d.exercises.map((e, i) => {
-    const work = work1(e), left = work.filter(open), started = e.sets.some((x) => x.done);
+    const work = work1(e), left = work.filter(open);
     const expanded=d.active===i, target=left[0]||work.at(-1)||e.sets.at(-1);
     const variable=work.some(x=>x.lb!==target.lb||x.reps!==target.reps);
     const summary=variable?"Series variadas":work.length+" × "+(target.reps??"?")+" · "+(e.unset==="none"?"Peso pendiente":loadText(e.kind,target));
@@ -5564,7 +5578,7 @@ function freeSheet() {
     const lb=target.lb??0, caption=e.kind==="bw"?"Lastre":e.kind==="db"?"Peso por mano":"Peso";
     const weight=left.length?adjust("freeLb:"+i,caption+" de "+e.name,lb,min,topLoad(e.kind,e.name),'<small>'+caption+'</small><strong>'+(e.unset==="none"?"Por elegir":loadText(e.kind,target))+'</strong>',"liftWeight"):"";
     const move=(dir,title,arrow)=>btn("freeMove:"+i+":"+dir,arrow,"key",title+" "+e.name,disabled(!d.exercises[i+dir]));
-    const actions=move(-1,"Subir","↑")+move(1,"Bajar","↓")+btn("freeDrop:"+i,icon("trash",18)+" Quitar","mini","Quitar "+e.name,disabled(started||freeLocked(e.sets.filter(open).length)));
+    const actions=move(-1,"Subir","↑")+move(1,"Bajar","↓")+btn("freeDrop:"+i,icon("trash",18)+" Quitar","mini","Quitar "+e.name,);
     return `<div class="liftCard editing">${heading}<div class="freeRow">
     <div class="freeSteps">${adjust("freeSets:" + i, "series de " + e.name, work.length, left.length && work.length > 1 && !freeLocked(1) ? 1 : work.length, 10, `<strong>${work.length}</strong><small>${work.length === 1 ? "serie" : "series"}</small>`)}${adjust("freeReps:" + i, "repeticiones de " + e.name, (left[0] || work.at(-1)).reps, left.length ? 1 : 50, left.length ? 50 : 1, `<strong>${(left[0] || work.at(-1)).reps}</strong><small>rep.</small>`)}</div>
     ${weight}
@@ -5816,6 +5830,8 @@ const endSwipe = () => {
 
   row.style.transform = "";
   del.style.width = "";
+  // Más allá del 60 % de la fila elimina, como en las listas del iPhone.
+  if ((was ? -96 : 0) + dx < -0.6 * box.offsetWidth) { del.click(); return; }
   const open = was ? dx < 40 : dx < -48;
   closeSwipes(box);
   box.classList.toggle("open", open);
@@ -6265,15 +6281,21 @@ document.addEventListener("click", (ev) => {
       draftFree = { exercises: fillFor(weekOf(a.date)), run: false, runDone: false };
       freeSheet();
       return;
-    case "exDrop": {
-      if (a.imported || a.finished || !a.exercises[k] || a.exercises[k].sets.some(x=>x.done) || (a.exercises.length < 2 && !a.runLabel)) return;
+    case "exDrop":
+    case "exRest":
+    case "exAll": {
+      if (a.imported || a.finished || !a.exercises[k] || (op !== "exRest" && a.exercises.length < 2 && !a.runLabel)) return;
+      if (op === "exDrop" && doneWork(a.exercises[k])) { dropSheet("ex", k, a.exercises[k]); return; }
+      if (sheet.open) sheet.close();
       const rest = structuredClone(a.exercises);
-      rewarm(rest, () => rest.splice(k, 1));
+      dropFrom(rest, k, op === "exRest");
       draftFree = { exercises: rest, run: !!a.runLabel, runDone: !!a.runDone };
       freeSave();
       // La sesión en curso sigue en su ejercicio aunque cambien los índices.
-      if (sc.ex > k) { sc.ex--; sc.set = Math.max(0, rest[sc.ex].sets.findIndex(open)); }
+      if (op === "exRest") { if (sc.ex === k) [sc.ex, sc.set] = pointer(session()); }
+      else if (sc.ex > k) { sc.ex--; sc.set = Math.max(0, rest[sc.ex].sets.findIndex(open)); }
       else if (sc.ex === k) { sc.ex = Math.min(k, rest.length - 1); sc.set = Math.max(0, (rest[sc.ex]?.sets || []).findIndex(open)); }
+      closeIfDone();
       break;
     }
     case "freeFocus":
@@ -6299,9 +6321,14 @@ document.addEventListener("click", (ev) => {
       return;
     }
     case "freeDrop":
-      if(draftFree.exercises[k].sets.some(x=>x.done))return;
+    case "freeRest":
+    case "freeAll":
+      if (op === "freeDrop" && doneWork(draftFree.exercises[k])) { dropSheet("free", k, draftFree.exercises[k]); return; }
       draftFree.active=-1;
-      rewarm(draftFree.exercises, () => draftFree.exercises.splice(k, 1));
+      dropFrom(draftFree.exercises, k, op === "freeRest");
+      freeSheet();
+      return;
+    case "freeBack":
       freeSheet();
       return;
     case "freeSets": {
@@ -6320,6 +6347,7 @@ document.addEventListener("click", (ev) => {
     case "freeSave":
       freeSave();
       if(a.started)[sc.ex,sc.set]=pointer(session());
+      closeIfDone();
       if(draftFree.exercises[draftFree.active])sc.preview={day:sc.day,index:draftFree.active,name:draftFree.exercises[draftFree.active].name};
       sheet.close();
       top = true;
