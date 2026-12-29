@@ -1244,7 +1244,7 @@
       "targets": [
         {
           "id": "S1",
-          "x_yd": -1.25,
+          "x_yd": -0.5,
           "y_yd": 7.9,
           "shape": "round",
           "size_label": "Texas Star, 5 platos",
@@ -1268,7 +1268,7 @@
         },
         {
           "id": "S4",
-          "x_yd": 1.25,
+          "x_yd": 0.5,
           "y_yd": 8.5,
           "shape": "round",
           "size_label": "Texas Star, 5 platos",
