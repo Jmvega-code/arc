@@ -2769,10 +2769,12 @@ globalThis.planoTiro = (() => {
     const xs = [...items.map((i) => i.x), ...boxes.flatMap((b) => [b.x_yd - half, b.x_yd + half]), ...walls.flatMap((b) => [b.x1_yd, b.x2_yd])];
     const ys = [...items.map((i) => i.y), ...walls.flatMap((b) => [b.y1_yd, b.y2_yd]).filter((y) => y > 0.3)];
     const xMin = Math.min(...xs), xMax = Math.max(...xs), yMin = Math.min(...ys), yMax = Math.max(...ys);
-    // Tamaño de los blancos y escala del suelo, la misma a lo ancho y a lo largo: lo más grande que quepa sin que se tapen.
-    // El suelo vacío que queda delante de ti se acorta a GAP.
-    const GAP = 58, TALL = 300;
+    // Tamaño de los blancos y escala del suelo: lo más grande que quepa sin que se tapen.
+    // Los tramos de suelo vacío se acortan: cada fila lleva escrita su distancia.
+    const TALL = 370, marks = [0, ...new Set(ys)].sort((a, b) => a - b);
     let size = 1, scale = 0;
+    const gap = () => Math.max(...items.map((i) => i.h)) * size + 16;
+    const up = (y) => marks.slice(1).reduce((sum, m, i) => sum + Math.min(Math.max(0, Math.min(y, m) - marks[i]) * scale, i ? gap() : Math.min(gap(), 58)), 0);
     for (let g = 1.8; g > 0.95; g -= 0.1) {
       let need = 0;
       items.forEach((a, i) => items.slice(i + 1).forEach((b) => {
@@ -2780,22 +2782,23 @@ globalThis.planoTiro = (() => {
         need = Math.max(need, Math.min(((wide(a) + wide(b)) / 2 + 1) / (dx || 1e-6), (front.h * g + 10) / (dy || 1e-6)));
       }));
       const edge = Math.max(...items.map((i) => i.w)) * g;
-      const most = Math.min((right - left - edge) / Math.max(1, xMax - xMin), TALL / Math.max(1, yMax - yMin), 60);
+      const most = Math.min((right - left - edge) / Math.max(1, xMax - xMin), 60);
       size = g;
       scale = Math.min(most, Math.max(need, 90 / Math.max(3, yMax - yMin)));
-      if (need <= most) break;
+      if (need <= most && up(yMax) <= TALL) break;
     }
-    const front = Math.min(yMin * scale, GAP), top = 10 + Math.max(...items.map((i) => i.h * size - (yMax - i.y) * scale), ...walls.map((b) => (b.kind === "barrel" ? 23 : 4) - (yMax - (b.y1_yd + b.y2_yd) / 2) * scale));
-    const base = Math.ceil(top + (yMax - yMin) * scale + front), H = base + 24;
+    while (up(yMax) > TALL) scale *= 0.96;
+    const far = up(yMax), top = 10 + Math.max(...items.map((i) => i.h * size - far + up(i.y)), ...walls.map((b) => (b.kind === "barrel" ? 23 : 4) - far + up((b.y1_yd + b.y2_yd) / 2)));
+    const base = Math.ceil(top + far), H = base + 24;
     const middle = (left + right) / 2, center = (xMin + xMax) / 2;
-    const px = (x) => middle + (x - center) * scale, py = (y) => (y >= yMin ? base - front - (y - yMin) * scale : base - (y / yMin) * front);
+    const px = (x) => middle + (x - center) * scale, py = (y) => base - up(y);
 
     const out = [`<defs>${Object.entries(SHAPE).map(([k, d]) => `<clipPath id="plano-${k}"><path d="${d}"/></clipPath>`).join("")}</defs>`];
     // Distancias: una raya en el suelo por cada fila de blancos. Las filas casi juntas comparten raya.
     const rows = [];
     for (const y of [...new Set(items.map((i) => i.y))].sort((a, b) => a - b)) {
       const last = rows.at(-1);
-      if (last && ((y - last[0]) * scale < (approx ? 13 : 11) || yards(y, approx) === yards(last.at(-1), approx))) last.push(y);
+      if (last && (up(y) - up(last[0]) < (approx ? 13 : 11) || yards(y, approx) === yards(last.at(-1), approx))) last.push(y);
       else rows.push([y]);
     }
     for (const row of rows) {
@@ -2831,8 +2834,8 @@ globalThis.planoTiro = (() => {
     }
     const wide = Math.max(boxes.length > 1 ? 36 : 28, half * 2 * scale);
     boxes.forEach((b, i) => out.push(`<rect x="${n(px(b.x_yd) - wide / 2)}" y="${base + 1}" width="${n(wide)}" height="17" rx="2" fill="#2a3235" stroke="${C.line}"/><text x="${n(px(b.x_yd))}" y="${base + 13.5}" text-anchor="middle" fill="${C.text}" font-size="11" font-weight="600">Tú${boxes.length > 1 ? " " + "ABCDE"[i] : ""}</text>`));
-    const from = Math.min(...items.map((i) => i.y)), far = Math.max(...items.map((i) => i.y));
-    const range = yards(from, approx) === yards(far, approx) ? `a ${yards(far, approx)} yd` : `de ${yards(from, approx)} a ${yards(far, approx)} yd`;
+    const from = Math.min(...items.map((i) => i.y)), to = Math.max(...items.map((i) => i.y));
+    const range = yards(from, approx) === yards(to, approx) ? `a ${yards(to, approx)} yd` : `de ${yards(from, approx)} a ${yards(to, approx)} yd`;
     const caption = approx ? `Distancias aproximadas, ${range}.` : `Plano oficial, ${range}.`;
     return `<figure class="map ${approx ? "map-approx" : "map-official"}"><svg class="map-svg" viewBox="0 0 ${W} ${H}" role="img" font-family="Barlow,sans-serif" aria-label="${esc(`Plano de ${name}: ${items.length} blancos, ${range}`)}">${out.join("")}</svg><figcaption class="map-caption">${esc(caption)}</figcaption></figure>`;
   };
