@@ -8,7 +8,9 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from actualizar_arc import ajustar_dias
-from assemble_site import ARC, assemble
+from assemble_site import ARC as BASE, TIRO, assemble
+
+ARC = BASE | {"tiro.json", "tiro/demo.jpg"}
 
 HTML = '<script src="./datos.js"></script>\n'
 
@@ -18,10 +20,11 @@ class SiteTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for name in ARC:
+        for name in BASE:
             self.write(name, "demo")
         self.write("index.html", HTML)
         self.datos()
+        self.tiro()
 
     def write(self, name, text, folder="sitio"):
         path = self.root / folder / name
@@ -32,15 +35,22 @@ class SiteTest(unittest.TestCase):
         datos = {"sesiones": [{"fecha": "2026-12-17", **extra}], "carreras": [], "peso": [], "vo2max": []}
         self.write("datos.js", "Object.assign(globalThis.ARC_DATA, " + json.dumps(datos) + ");\n")
 
+    def tiro(self, foto="demo.jpg", **extra):
+        datos = {k: {} for k in TIRO} | {"photos": {"Demo": "demo.jpg"}, "days": [{"date": "2026-12-17", **extra}]}
+        self.write("tiro.json", json.dumps(datos))
+        self.write(foto, "demo", "sitio/tiro")
+
     def dia(self, **dia):
         self.write("dias.json", json.dumps({"creado": "2026-12-17", "dias": [{"fecha": "2026-12-17", **dia}]}))
 
     def published(self):
-        return {p.name for p in (self.root / "_site").iterdir()}
+        site = self.root / "_site"
+        return {p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file()}
 
     def test_publica_solo_lo_previsto_y_versiona_los_datos(self):
         self.write("notas.txt", "no publicar")
         self.write("plan.json", "{}")
+        self.write("otra.jpg", "no publicar", "sitio/tiro")
         self.assertEqual(assemble(self.root), len(ARC))
         self.assertEqual(self.published(), ARC)
         self.assertRegex((self.root / "_site/index.html").read_text(encoding="utf-8"), r'"\./datos\.js\?v=[0-9a-f]{12}"')
@@ -50,6 +60,17 @@ class SiteTest(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 self.datos(**{field: "demo"})
                 assemble(self.root)
+
+    def test_bloquea_datos_de_tiro_privados_o_sin_foto(self):
+        for extra in ({"rpe": 8}, {"best": [{"source_url": "x"}]}, {"nota": "/Users/demo/foto.png"}, {"nota": "/workspace/x"}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.tiro(**extra)
+                assemble(self.root)
+        self.tiro()
+        (self.root / "sitio/tiro/demo.jpg").unlink()
+        self.write("Demo.JPG", "demo", "sitio/tiro")
+        with self.assertRaises(ValueError):
+            assemble(self.root)
 
     def test_bloquea_el_motivo_de_un_descanso(self):
         self.dia(titulo="Descanso", descanso="Sin entreno")
